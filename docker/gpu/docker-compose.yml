@@ -1,21 +1,31 @@
 name: kokoro-fastapi-gpu
 services:
   kokoro-tts:
-    image: ghcr.io/remsky/kokoro-fastapi-gpu
+    # Pinned to the tested GPU build. Update the digest deliberately.
+    image: ghcr.io/remsky/kokoro-fastapi-gpu@sha256:bf17f91756f45fb07a631a779377097cb17d3702b3d2198694c05e888fcec3ff
     restart: unless-stopped
    # build:
    #   context: ../..
    #   dockerfile: docker/gpu/Dockerfile.optimized
     volumes:
       - ../../api:/app/api
-    user: "1001:1001"  # Ensure container runs as UID 1001 (appuser)
+      # Keep generated temporary audio out of the source tree.
+      - ../../runtime/temp_files:/app/api/temp_files
+    # Match the rootless Docker host user that owns the bind-mounted files.
+    user: "1000:1000"
     ports:
       - "8880:8880"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8880/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
     environment:
       - PYTHONPATH=/app:/app/api
       - USE_GPU=true
       - PYTHONUNBUFFERED=1
-      - API_LOG_LEVEL=DEBUG
+      - API_LOG_LEVEL=INFO
    #   - DOWNLOAD_MODEL=true
     deploy:
       resources:
@@ -27,13 +37,27 @@ services:
 
    # Gradio UI service
   gradio-ui:
-    image: ghcr.io/remsky/kokoro-fastapi-ui
+    # Pinned to the tested UI build. Update the digest deliberately.
+    image: ghcr.io/remsky/kokoro-fastapi-ui@sha256:41ff7e48e4fe7771003ec915a60d13dfa4ec55263adc82cae209896880e2a7ab
     restart: unless-stopped
     # Uncomment below to build from source instead of using the released image
     # build:
       # context: ../../ui
     ports:
       - "7860:7860"
+    depends_on:
+      kokoro-tts:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://localhost:7860/', timeout=3).close()
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     volumes:
       - ../../ui/data:/app/ui/data
       - ../../ui/app.py:/app/app.py  # Mount app.py for hot reload
